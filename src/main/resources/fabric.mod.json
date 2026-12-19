@@ -1,0 +1,22 @@
+{
+  "schemaVersion": 1,
+  "id": "easyplace-addon",
+  "version": "${version}",
+  "name": "EasyPlace Addon",
+  "description": "Meteor addon: Easy Place theo schematic (Litematica) + Aura auto build.",
+  "authors": ["You"],
+  "environment": "client",
+  "entrypoints": {
+    "meteor": [
+      "com.easyplace.addon.EasyPlaceAddon"
+    ]
+  },
+  "depends": {
+    "java": ">=21",
+    "minecraft": "${mc_version}",
+    "meteor-client": "*"
+  },
+  "suggests": {
+    "litematica": "*"
+  }
+}
