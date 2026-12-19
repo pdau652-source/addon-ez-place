@@ -14,10 +14,11 @@ import net.minecraft.item.Item;
 import net.minecraft.item.ItemPlacementContext;
 import net.minecraft.item.ItemStack;
 import net.minecraft.item.Items;
-import net.minecraft.network.packet.c2s.play.ClientCommandC2SPacket;
+import net.minecraft.network.packet.c2s.play.PlayerInputC2SPacket;
 import net.minecraft.network.packet.c2s.play.PlayerMoveC2SPacket;
 import net.minecraft.state.property.Property;
 import net.minecraft.util.Hand;
+import net.minecraft.util.PlayerInput;
 import net.minecraft.util.hit.BlockHitResult;
 import net.minecraft.util.hit.HitResult;
 import net.minecraft.util.math.BlockPos;
@@ -30,14 +31,10 @@ import java.util.*;
 
 import static meteordevelopment.meteorclient.MeteorClient.mc;
 
-/**
- * Easy Place + Aura build theo schematic Litematica.
- * Không dùng Baritone: module tự tìm mặt đặt + góc nhìn sao cho block ra đúng hướng/đúng state.
- */
 public class EasyPlace extends Module {
     public enum Mode {
-        Easy,   // chỉ đặt tại ô đang nhìn, tự đúng hướng
-        Aura    // tự đặt xung quanh, auto build
+        Easy,
+        Aura
     }
 
     private final SettingGroup sgGeneral = settings.getDefaultGroup();
@@ -74,11 +71,11 @@ public class EasyPlace extends Module {
 
     private final Setting<Boolean> legit = sgGeneral.add(new BoolSetting.Builder()
         .name("legit")
-        .description("Giảm tốc độ cho giống người chơi thật (1 block/lượt, delay >= 2 tick, tầm <= 4). Bật khi chơi server có anticheat.")
+        .description("Giảm tốc độ cho giống người chơi thật (1 block/lượt, delay >= 2 tick, tầm <= 4).")
         .defaultValue(false)
         .build());
 
-    private final Setting<Boolean> swing =sgGeneral.add(new BoolSetting.Builder()
+    private final Setting<Boolean> swing = sgGeneral.add(new BoolSetting.Builder()
         .name("swing")
         .description("Vung tay khi đặt.")
         .defaultValue(true)
@@ -96,7 +93,6 @@ public class EasyPlace extends Module {
         .defaultValue(true)
         .build());
 
-    // Các góc nhìn thử để ra đúng hướng: 4 hướng chính trước, rồi các bước 22.5 độ (biển, banner...)
     private static final List<float[]> ROTATIONS = new ArrayList<>();
     static {
         float[] pitches = {0f, 90f, -90f};
@@ -109,7 +105,6 @@ public class EasyPlace extends Module {
         }
     }
 
-    // Property tự tính khi đặt, bỏ qua khi so sánh state
     private static final Set<String> IGNORED = Set.of(
         "waterlogged", "powered", "lit", "persistent", "distance", "triggered", "snowy",
         "north", "south", "east", "west", "up", "down", "shape", "age", "stage", "moisture",
@@ -144,7 +139,6 @@ public class EasyPlace extends Module {
         World schematic = getSchematic();
         if (schematic == null) return;
 
-        // dọn cache lỗi cũ
         int age = mc.player.age;
         failed.values().removeIf(until -> until <= age);
 
@@ -200,11 +194,11 @@ public class EasyPlace extends Module {
             }
 
             if (!sneakSent && !mc.player.isSneaking()) {
-                mc.getNetworkHandler().sendPacket(new ClientCommandC2SPacket(mc.player, ClientCommandC2SPacket.Mode.PRESS_SHIFT_KEY));
+                PlayerInput in = mc.player.input.playerInput;
+                mc.getNetworkHandler().sendPacket(new PlayerInputC2SPacket(new PlayerInput(in.forward(), in.backward(), in.left(), in.right(), in.jump(), true, in.sprint())));
                 sneakSent = true;
             }
 
-            // gửi góc nhìn rồi đặt ngay trong cùng tick
             mc.getNetworkHandler().sendPacket(new PlayerMoveC2SPacket.LookAndOnGround(p.yaw, p.pitch, mc.player.isOnGround(), mc.player.horizontalCollision));
             mc.interactionManager.interactBlock(mc.player, Hand.MAIN_HAND, new BlockHitResult(p.hit, p.face, p.neighbor, false));
             if (swing.get()) mc.player.swingHand(Hand.MAIN_HAND);
@@ -212,11 +206,10 @@ public class EasyPlace extends Module {
         }
 
         if (placed > 0) {
-            // trả lại góc nhìn thật
             mc.getNetworkHandler().sendPacket(new PlayerMoveC2SPacket.LookAndOnGround(origYaw, origPitch, mc.player.isOnGround(), mc.player.horizontalCollision));
         }
         if (sneakSent) {
-            mc.getNetworkHandler().sendPacket(new ClientCommandC2SPacket(mc.player, ClientCommandC2SPacket.Mode.RELEASE_SHIFT_KEY));
+            mc.getNetworkHandler().sendPacket(new PlayerInputC2SPacket(mc.player.input.playerInput));
         }
         if (swapped) {
             InvUtils.swap(prevSlot, false);
@@ -256,10 +249,6 @@ public class EasyPlace extends Module {
 
     private record Placement(BlockPos neighbor, Direction face, Vec3d hit, float yaw, float pitch) {}
 
-    /**
-     * Mô phỏng việc đặt block: thử từng mặt kề, từng vị trí click, từng góc nhìn
-     * cho tới khi getPlacementState ra đúng state của schematic.
-     */
     private Placement findPlacement(BlockPos pos, BlockState want) {
         Vec3d eye = mc.player.getEyePos();
         double r2 = effectiveRange() * effectiveRange();
@@ -270,7 +259,7 @@ public class EasyPlace extends Module {
         try {
             for (Direction dir : Direction.values()) {
                 BlockPos n = pos.offset(dir);
-                if (mc.world.getBlockState(n).isReplaceable()) continue; // cần block tựa
+                if (mc.world.getBlockState(n).isReplaceable()) continue;
 
                 Direction face = dir.getOpposite();
                 double[] offsets = face.getAxis().isHorizontal() ? new double[]{0.25, -0.25} : new double[]{0};
@@ -288,7 +277,7 @@ public class EasyPlace extends Module {
                         mc.player.setPitch(rot[1]);
 
                         ItemPlacementContext ctx = new ItemPlacementContext(mc.player, Hand.MAIN_HAND, stack, bhr);
-                        if (!ctx.getBlockPos().equals(pos)) break; // vị trí đặt không phụ thuộc góc nhìn
+                        if (!ctx.getBlockPos().equals(pos)) break;
                         if (!ctx.canPlace()) break;
 
                         BlockState got = want.getBlock().getPlacementState(ctx);
@@ -315,7 +304,6 @@ public class EasyPlace extends Module {
         return true;
     }
 
-    /** Lấy world schematic của Litematica bằng reflection (không cần dependency lúc build). */
     private static World getSchematic() {
         if (!reflectionTried) {
             reflectionTried = true;
